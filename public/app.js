@@ -80,17 +80,7 @@
   function formatIstDateTime(sqliteDate) {
     const d = parseUtcDate(sqliteDate);
     if (!d) return "—";
-    return (
-      new Intl.DateTimeFormat("en-IN", {
-        timeZone: "Asia/Kolkata",
-        day: "2-digit",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: true,
-      }).format(d) + " IST"
-    );
+    return formatIstNow(d);
   }
 
   function formatIstTime(sqliteDate) {
@@ -116,6 +106,29 @@
       year: "numeric",
     }).format(d);
   }
+
+  // Current date + time in IST, e.g. "29 Dec 2026, 2:17 PM IST"
+  function formatIstNow(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    }).formatToParts(date);
+    const g = (t) => parts.find((p) => p.type === t)?.value || "";
+    return `${g("day")} ${g("month")} ${g("year")}, ${g("hour")}:${g("minute")} ${g("dayPeriod").toUpperCase()} IST`;
+  }
+
+  // Keep every live IST clock on screen updated (without re-rendering the page).
+  setInterval(() => {
+    const txt = formatIstNow();
+    document.querySelectorAll("[data-ist-clock]").forEach((el) => {
+      if (el.textContent !== txt) el.textContent = txt;
+    });
+  }, 15000);
 
   function fmtSigned(n) {
     const num = Number(n || 0);
@@ -206,17 +219,21 @@
   function renderDailyTargetCard(stats, title = "🎯 ഇന്നത്തെ ഡെയിലി ടാർഗറ്റ്") {
     if (!stats || !stats.today) return "";
     const t = stats.today;
+    const qaMarks = Math.min(t.qa_count, 3) * 1;
+    const imgMarks = Math.min(t.image_qa_count, 1) * 2;
+    const vidMarks = Math.min(t.video_exp_count, 1) * 3;
+    const earned = qaMarks + imgMarks + vidMarks;
     const qaPct = Math.min(100, Math.round((t.qa_count / 3) * 100));
     const imgPct = Math.min(100, Math.round((t.image_qa_count / 1) * 100));
     const vidPct = Math.min(100, Math.round((t.video_exp_count / 1) * 100));
 
     let statusBadge = "";
     if (t.is_overridden) {
-      statusBadge = `<span class="badge badge-points">✏️ ഇന്ന്: ${fmtSigned(t.override_points)} pts</span>`;
-    } else if (t.completed) {
-      statusBadge = `<span class="badge badge-success">✅ ഇന്നത്തെ ടാർഗറ്റ് പൂർത്തിയായി! (+5)</span>`;
+      statusBadge = `<span class="badge badge-points" data-testid="today-marks-badge">✏️ ഇന്ന്: ${fmtSigned(t.override_points)} മാർക്ക്</span>`;
+    } else if (earned >= 8) {
+      statusBadge = `<span class="badge badge-success" data-testid="today-marks-badge">✅ ഇന്നത്തെ 8/8 ടാർഗറ്റ് പൂർത്തിയായി!</span>`;
     } else {
-      statusBadge = `<span class="badge badge-muted">ഇന്ന്: 0 pts</span>`;
+      statusBadge = `<span class="badge ${earned > 0 ? "badge-points" : "badge-muted"}" data-testid="today-marks-badge">ഇന്ന്: ${earned} / 8 മാർക്ക്</span>`;
     }
 
     const overridesHtml = (stats.overrides || [])
@@ -224,7 +241,7 @@
       .map(
         (ov) => `
           <div class="override-note">
-            ✏️ <strong>തിരുത്തിയ മാർക്ക് (${escapeHtml(ov.ist_date)}): ${fmtSigned(ov.override_points)} pts</strong>${
+            ✏️ <strong>തിരുത്തിയ മാർക്ക് (${escapeHtml(ov.ist_date)}): ${fmtSigned(ov.override_points)} മാർക്ക്</strong>${
               ov.reason ? ` — കാരണം: ${escapeHtml(ov.reason)}` : ""
             }
           </div>
@@ -237,36 +254,38 @@
         <div class="target-head">
           <div>
             <h3 class="target-title">${escapeHtml(title)}</h3>
-            <div class="target-rule">പൂർത്തിയാക്കിയാൽ +5 · മുടക്കിയാൽ -5 (${escapeHtml(t.date)} IST)</div>
+            <div class="target-now" data-testid="target-now" style="font-size:0.82rem;font-weight:700;color:var(--slate);margin-top:2px;">📅 <span data-ist-clock>${escapeHtml(formatIstNow())}</span></div>
+            <div class="target-rule">Q&amp;A: 1 വീതം (3) · ചിത്രം: 2 · വീഡിയോ: 3 (ആകെ 8) · ഒന്നും ചെയ്തില്ലെങ്കിൽ -8</div>
           </div>
           ${statusBadge}
         </div>
         <div class="target-items">
           <div class="target-item ${t.qa_count >= 3 ? "done" : ""}">
             <div class="target-item-top">
-              <span>📝 ചോദ്യം &amp; ഉത്തരം</span>
-              <strong>${t.qa_count}/3 ${t.qa_count >= 3 ? "✅" : ""}</strong>
+              <span>📝 Q&amp;A: ${t.qa_count}/3 (+${qaMarks})</span>
+              <strong>${t.qa_count >= 3 ? "✅" : ""}</strong>
             </div>
             <div class="target-bar"><div class="target-bar-fill" style="width:${qaPct}%"></div></div>
           </div>
           <div class="target-item ${t.image_qa_count >= 1 ? "done" : ""}">
             <div class="target-item-top">
-              <span>🖼️ ചിത്രം Q&amp;A</span>
-              <strong>${t.image_qa_count}/1 ${t.image_qa_count >= 1 ? "✅" : ""}</strong>
+              <span>🖼️ ചിത്രം: ${t.image_qa_count}/1 (+${imgMarks})</span>
+              <strong>${t.image_qa_count >= 1 ? "✅" : ""}</strong>
             </div>
             <div class="target-bar"><div class="target-bar-fill" style="width:${imgPct}%"></div></div>
           </div>
           <div class="target-item ${t.video_exp_count >= 1 ? "done" : ""}">
             <div class="target-item-top">
-              <span>🎬 വീഡിയോ Exp</span>
-              <strong>${t.video_exp_count}/1 ${t.video_exp_count >= 1 ? "✅" : ""}</strong>
+              <span>🎬 വീഡിയോ: ${t.video_exp_count}/1 (+${vidMarks})</span>
+              <strong>${t.video_exp_count >= 1 ? "✅" : ""}</strong>
             </div>
             <div class="target-bar"><div class="target-bar-fill" style="width:${vidPct}%"></div></div>
           </div>
         </div>
+        <div class="target-today-total" data-testid="today-marks-total" style="margin-top:8px;font-weight:800;">🎯 ഇന്ന്: ${t.is_overridden ? `${fmtSigned(t.override_points)} (തിരുത്തിയത്)` : earned} / 8 മാർക്ക്</div>
         <div class="target-foot">
-          <strong>⭐ ആകെ പോയിന്റ്സ്: ${stats.total_points} pts</strong>
-          <span>✅ ${stats.completed_days} ദിവസം (+5) · ❌ ${stats.missed_days} ദിവസം (-5)</span>
+          <strong>⭐ ആകെ മാർക്ക്: ${stats.total_points}</strong>
+          <span>✅ ${stats.completed_days} ദിവസം 8/8 · ❌ ${stats.missed_days} ദിവസം ഒന്നും ചെയ്തില്ല (-8)</span>
         </div>
         ${overridesHtml}
       </div>
@@ -564,7 +583,7 @@
                   <div class="lb-name">${escapeHtml(row.name)} ${row.today_completed ? "✅" : ""}</div>
                   <div class="lb-sub">📝 ${row.posts_count} നോട്ട്‌സ് · ✅ ${row.completed_days} ദിവസം · ❌ ${row.missed_days} മുടങ്ങി</div>
                 </div>
-                <span class="badge badge-points">⭐ ${row.total_points} pts</span>
+                <span class="badge badge-points">⭐ ${row.total_points} മാർക്ക്</span>
               </div>
             `;
           })
@@ -595,7 +614,7 @@
         <div class="post-header">
           <div>
             ${post.student_name ? `<div class="post-author">👨‍🎓 ${escapeHtml(post.student_name)}${showPhone && post.student_phone ? ` (${escapeHtml(post.student_phone)})` : ""}</div>` : ""}
-            <div class="post-date">${escapeHtml(formatIstDateTime(post.created_at))}</div>
+            <div class="post-date">📅 ${escapeHtml(formatIstDateTime(post.created_at))}</div>
           </div>
           ${renderPostTypeBadge(post.post_type)}
         </div>
@@ -752,16 +771,16 @@
           <div class="card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
               <h2 class="card-title" style="margin:0;">👨‍🎓 ${escapeHtml(student.name)}</h2>
-              <span class="badge badge-points">⭐ ${sum.total_points} pts</span>
+              <span class="badge badge-points">⭐ ${sum.total_points} മാർക്ക്</span>
             </div>
             <div class="summary-grid">
               <div class="stat-box">
                 <div class="stat-val">✅ ${sum.completed_days}</div>
-                <div class="stat-label">ടാർഗറ്റ് പൂർത്തി (+5)</div>
+                <div class="stat-label">8/8 ടാർഗറ്റ് പൂർത്തിയാക്കിയ ദിവസങ്ങൾ</div>
               </div>
               <div class="stat-box">
                 <div class="stat-val">❌ ${sum.missed_days}</div>
-                <div class="stat-label">മുടക്കിയ ദിവസങ്ങൾ (-5)</div>
+                <div class="stat-label">ഒന്നും ചെയ്യാത്ത ദിവസങ്ങൾ (-8)</div>
               </div>
               <div class="stat-box">
                 <div class="stat-val">${sum.total_notes} / ${sum.total_videos}</div>
@@ -814,15 +833,19 @@
         ? filteredStudents
             .map((s) => {
               const t = s.today || { qa_count: 0, image_qa_count: 0, video_exp_count: 0, completed: false };
-              let todayLabel = `Q&A ${t.qa_count}/3 · ചിത്രം ${t.image_qa_count}/1 · വീഡിയോ ${t.video_exp_count}/1`;
+              const aQa = Math.min(t.qa_count, 3) * 1;
+              const aImg = Math.min(t.image_qa_count, 1) * 2;
+              const aVid = Math.min(t.video_exp_count, 1) * 3;
+              const aEarned = aQa + aImg + aVid;
+              let todayLabel = `📝 Q&A: ${t.qa_count}/3 (+${aQa}) · 🖼️ ചിത്രം: ${t.image_qa_count}/1 (+${aImg}) · 🎬 വീഡിയോ: ${t.video_exp_count}/1 (+${aVid}) · ഇന്ന്: ${aEarned} / 8 മാർക്ക്`;
               if (t.is_overridden) {
-                todayLabel = `✏️ തിരുത്തിയത്: ${fmtSigned(t.override_points)} pts (${todayLabel})`;
-              } else if (t.completed) {
-                todayLabel = `✅ ടാർഗറ്റ് പൂർത്തി (+5)`;
+                todayLabel = `✏️ തിരുത്തിയത്: ${fmtSigned(t.override_points)} മാർക്ക് (${todayLabel})`;
+              } else if (aEarned >= 8) {
+                todayLabel = `✅ ഇന്നത്തെ 8/8 ടാർഗറ്റ് പൂർത്തിയായി! (${todayLabel})`;
               }
 
               const parentViewBadge = s.parent_viewed_today
-                ? `<span class="badge badge-success" data-testid="parent-viewed-badge">👁️ Parent ഇന്ന് നോക്കി · ${escapeHtml(formatIstTime(s.parent_today_last_view_at))}</span>`
+                ? `<span class="badge badge-success" data-testid="parent-viewed-badge">👁️ Parent ഇന്ന് നോക്കി · ${escapeHtml(formatIstDateTime(s.parent_today_last_view_at))}</span>`
                 : `<span class="badge badge-points" data-testid="parent-not-viewed-badge">⏳ Parent ഇന്ന് നോക്കിയില്ല</span>`;
 
               const lastViewSub = s.parent_viewed_today
@@ -843,7 +866,7 @@
                         👨‍👩‍👦 Parent: ${s.parent_phone ? escapeHtml(s.parent_phone) : "രജിസ്റ്റർ ചെയ്തിട്ടില്ല"} · ${s.parent_pin ? `🔒 PIN: <strong>${escapeHtml(s.parent_pin)}</strong>` : "🔓 PIN ഇല്ല"}
                       </div>
                     </div>
-                    <span class="badge badge-points">⭐ ${s.total_points} pts</span>
+                    <span class="badge badge-points">⭐ ${s.total_points} മാർക്ക്</span>
                   </div>
                   <div style="margin:8px 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
                     ${parentViewBadge}
@@ -851,7 +874,7 @@
                   </div>
                   <div style="font-size:0.84rem;color:var(--slate);margin:6px 0;">
                     <div><strong>ഇന്നത്തെ ടാർഗറ്റ്:</strong> ${escapeHtml(todayLabel)}</div>
-                    <div style="font-size:0.78rem;color:var(--muted);margin-top:2px;">✅ ${s.completed_days} ദിവസം (+5) · ❌ ${s.missed_days} ദിവസം (-5)</div>
+                    <div style="font-size:0.78rem;color:var(--muted);margin-top:2px;">✅ ${s.completed_days} ദിവസം 8/8 · ❌ ${s.missed_days} ദിവസം ഒന്നും ചെയ്തില്ല (-8)</div>
                   </div>
                   <div class="post-actions">
                     <button class="btn btn-primary btn-sm" data-admin-chat="${s.id}">
@@ -863,6 +886,8 @@
                     <button class="btn ${s.is_blocked ? "btn-success" : "btn-danger"} btn-sm" data-admin-block="${s.id}" data-blocked="${s.is_blocked ? "1" : "0"}">
                       ${s.is_blocked ? "✅ Unblock" : "🚫 Block"}
                     </button>
+                    ${s.parent_phone || s.parent_pin ? `<button class="btn btn-danger btn-sm" data-admin-del-parent="${s.id}">🗑️ Parent ഡിലീറ്റ്</button>` : ""}
+                    <button class="btn btn-danger btn-sm" data-admin-del-student="${s.id}">🗑️ കുട്ടിയെ ഡിലീറ്റ്</button>
                   </div>
                 </div>
               `;
@@ -908,7 +933,7 @@
             <img class="brand-icon" src="/icon.svg" alt="" />
             <div>
               <div class="brand-title">Zaman Dropbox — Admin</div>
-              <div class="brand-sub">🔐 അൻവർ · ഡെയിലി ടാർഗറ്റ് (+5 / -5) &amp; Parents ചാറ്റ്</div>
+              <div class="brand-sub">🔐 അൻവർ · ഡെയിലി ടാർഗറ്റ് (8 മാർക്ക് / -8) &amp; Parents ചാറ്റ്</div>
             </div>
           </div>
           <div class="topbar-actions">
@@ -1172,7 +1197,7 @@
             <button class="btn btn-secondary btn-sm" id="ov-close">✕</button>
           </div>
           <div class="helper-tip" style="margin-bottom:10px;">
-            ടാർഗറ്റിൽ പോരായ്മയുണ്ടെങ്കിൽ ആ ദിവസത്തെ മാർക്ക് ഇവിടെ മാറ്റാം (ഉദാ: 3, 2, 0, -2, -5).
+            ടാർഗറ്റിൽ പോരായ്മയുണ്ടെങ്കിൽ ആ ദിവസത്തെ മാർക്ക് ഇവിടെ മാറ്റാം (ഉദാ: 3, 2, 0, -2, -8).
           </div>
           <form id="ov-form">
             <div id="ov-err" class="error-box" style="display:none;"></div>
@@ -1202,7 +1227,7 @@
                     .map(
                       (o) => `
                         <div class="override-note" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                          <span><strong>${escapeHtml(o.ist_date)}:</strong> ${fmtSigned(o.override_points)} pts ${o.reason ? `(${escapeHtml(o.reason)})` : ""}</span>
+                          <span><strong>${escapeHtml(o.ist_date)}:</strong> ${fmtSigned(o.override_points)} മാർക്ക് ${o.reason ? `(${escapeHtml(o.reason)})` : ""}</span>
                           <button type="button" class="btn btn-danger btn-sm" data-del-ov="${escapeHtml(o.ist_date)}">✕</button>
                         </div>
                       `
@@ -1248,7 +1273,7 @@
         await api(`/api/admin/students/${student.id}/daily-override/${encodeURIComponent(ist_date)}`, {
           method: "DELETE",
         });
-        toast("ഓട്ടോമാറ്റിക് +5/-5 മോഡിലേക്ക് മാറ്റി!");
+        toast("ഓട്ടോമാറ്റിക് 8 മാർക്ക് മോഡിലേക്ക് മാറ്റി!");
         closeModal();
         await loadCurrentView();
       } catch (err) {
@@ -1688,6 +1713,39 @@
       btn.onclick = () => {
         const st = state.adminStudents.find((s) => s.id === Number(btn.dataset.adminPin));
         if (st) openAdminPinModal(st);
+      };
+    });
+
+    document.querySelectorAll("[data-admin-del-parent]").forEach((btn) => {
+      btn.onclick = async () => {
+        const id = Number(btn.dataset.adminDelParent);
+        const st = state.adminStudents.find((x) => x.id === id);
+        const nm = st ? st.name : "ഈ കുട്ടി";
+        if (!confirm(`"${nm}"-ന്റെ Parent രജിസ്ട്രേഷൻ മാത്രം ഡിലീറ്റ് ചെയ്യണോ?\n\nParent നമ്പർ, PIN, Parent വ്യൂ, Parent ചാറ്റ് എന്നിവ നീങ്ങും. കുട്ടിയുടെ അക്കൗണ്ടും നോട്ട്‌സും മാർക്കും അതേപടി നിലനിൽക്കും.`)) return;
+        try {
+          await api(`/api/admin/students/${id}/parent`, { method: "DELETE" });
+          toast("Parent രജിസ്ട്രേഷൻ ഡിലീറ്റ് ചെയ്തു. കുട്ടിയുടെ വിവരങ്ങൾ നിലനിൽക്കുന്നു.");
+          await loadCurrentView();
+        } catch (err) {
+          toast(err.message);
+        }
+      };
+    });
+
+    document.querySelectorAll("[data-admin-del-student]").forEach((btn) => {
+      btn.onclick = async () => {
+        const id = Number(btn.dataset.adminDelStudent);
+        const st = state.adminStudents.find((x) => x.id === id);
+        const nm = st ? st.name : "ഈ കുട്ടി";
+        if (!confirm(`"${nm}" എന്ന കുട്ടിയെ പൂർണ്ണമായി ഡിലീറ്റ് ചെയ്യണോ?\n\nകുട്ടിയുടെ എല്ലാ നോട്ട്‌സും, ചിത്രങ്ങളും, മാർക്കും, Parent വിവരങ്ങളും, ചാറ്റും ശാശ്വതമായി നീങ്ങും. ഇത് തിരികെ കൊണ്ടുവരാൻ കഴിയില്ല!`)) return;
+        if (!confirm(`ഉറപ്പാണോ? "${nm}"-നെ പൂർണ്ണമായി ഡിലീറ്റ് ചെയ്യുക.`)) return;
+        try {
+          await api(`/api/admin/students/${id}`, { method: "DELETE" });
+          toast("കുട്ടിയെയും എല്ലാ വിവരങ്ങളും ഡിലീറ്റ് ചെയ്തു.");
+          await loadCurrentView();
+        } catch (err) {
+          toast(err.message);
+        }
       };
     });
 

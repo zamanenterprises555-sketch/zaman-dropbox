@@ -1,6 +1,6 @@
 // Zaman Dropbox — Cloudflare Worker API + Static Assets
 // Features:
-// - Automatic Daily Target Scoring (+5 completed / -5 missed past IST days)
+// - Automatic Daily Target Scoring: 8 marks/day (Q&A 1 each up to 3, image 2, video 3); -8 for a past day with zero work
 // - Admin Quality Control (Delete post recalculates + Per-Day Mark Override)
 // - Parent Self-Generate PIN + Forgot PIN Self-Reset + Parent Daily View Tracking
 // - Private 1-to-1 Parent-Teacher Chat (strictly hidden from Students)
@@ -13,8 +13,31 @@ const VALID_POST_TYPES = new Set(["qa", "image_qa", "video_exp"]);
 const TARGET_QA = 3;
 const TARGET_IMAGE_QA = 1;
 const TARGET_VIDEO_EXP = 1;
-const POINTS_COMPLETE = 5;
-const POINTS_MISSED = -5;
+const MARK_PER_QA = 1;
+const MARK_PER_IMAGE_QA = 2;
+const MARK_PER_VIDEO_EXP = 3;
+const MAX_DAILY_MARKS = 8;
+const POINTS_MISSED = -8;
+
+// Marks earned on one IST day from that day's post counts.
+function dayEarnedMarks(c) {
+  const qaMarks = Math.min(Number(c.qa || 0), TARGET_QA) * MARK_PER_QA;
+  const imageMarks = Math.min(Number(c.image_qa || 0), TARGET_IMAGE_QA) * MARK_PER_IMAGE_QA;
+  const videoMarks = Math.min(Number(c.video_exp || 0), TARGET_VIDEO_EXP) * MARK_PER_VIDEO_EXP;
+  return {
+    qa_marks: qaMarks,
+    image_marks: imageMarks,
+    video_marks: videoMarks,
+    earned: qaMarks + imageMarks + videoMarks,
+  };
+}
+
+// Automatic score for day d: +earned if any work; -8 if a past day with zero work; 0 if today has no work yet.
+function autoDayScore(earned, d, todayIst) {
+  if (earned > 0) return earned;
+  if (d < todayIst) return POINTS_MISSED;
+  return 0;
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -229,16 +252,12 @@ function computeTargetStatsFromMap(joinedIstDate, dayMap, overrideMap, todayIst)
 
   while (cur <= todayIst && guard < 3660) {
     const c = dayMap.get(cur) || { qa: 0, image_qa: 0, video_exp: 0 };
-    const isCompleted =
-      c.qa >= TARGET_QA && c.image_qa >= TARGET_IMAGE_QA && c.video_exp >= TARGET_VIDEO_EXP;
+    const earned = dayEarnedMarks(c).earned;
+    const isCompleted = earned >= MAX_DAILY_MARKS;
     const ov = overrideMap.get(cur);
 
-    if (cur === todayIst) {
-      if (isCompleted) completedDays += 1;
-    } else {
-      if (isCompleted) completedDays += 1;
-      else missedDays += 1;
-    }
+    if (isCompleted) completedDays += 1;
+    if (cur !== todayIst && earned === 0) missedDays += 1;
 
     if (ov) {
       totalPoints += Number(ov.override_points);
@@ -248,11 +267,7 @@ function computeTargetStatsFromMap(joinedIstDate, dayMap, overrideMap, todayIst)
         reason: ov.reason || "",
       });
     } else {
-      if (cur === todayIst) {
-        totalPoints += isCompleted ? POINTS_COMPLETE : 0;
-      } else {
-        totalPoints += isCompleted ? POINTS_COMPLETE : POINTS_MISSED;
-      }
+      totalPoints += autoDayScore(earned, cur, todayIst);
     }
 
     if (cur === todayIst) break;
@@ -272,16 +287,12 @@ function computeTargetStatsFromMap(joinedIstDate, dayMap, overrideMap, todayIst)
   overridesList.sort((a, b) => b.ist_date.localeCompare(a.ist_date));
 
   const todayCounts = dayMap.get(todayIst) || { qa: 0, image_qa: 0, video_exp: 0 };
-  const todayCompleted =
-    todayCounts.qa >= TARGET_QA &&
-    todayCounts.image_qa >= TARGET_IMAGE_QA &&
-    todayCounts.video_exp >= TARGET_VIDEO_EXP;
+  const todayMarks = dayEarnedMarks(todayCounts);
+  const todayCompleted = todayMarks.earned >= MAX_DAILY_MARKS;
   const todayOv = overrideMap.get(todayIst);
   const pointsToday = todayOv
     ? Number(todayOv.override_points)
-    : todayCompleted
-    ? POINTS_COMPLETE
-    : 0;
+    : autoDayScore(todayMarks.earned, todayIst, todayIst);
 
   return {
     total_points: totalPoints,
@@ -293,6 +304,11 @@ function computeTargetStatsFromMap(joinedIstDate, dayMap, overrideMap, todayIst)
       qa_count: todayCounts.qa,
       image_qa_count: todayCounts.image_qa,
       video_exp_count: todayCounts.video_exp,
+      qa_marks: todayMarks.qa_marks,
+      image_marks: todayMarks.image_marks,
+      video_marks: todayMarks.video_marks,
+      earned: todayMarks.earned,
+      max_marks: MAX_DAILY_MARKS,
       completed: todayCompleted,
       points_today: pointsToday,
       is_overridden: Boolean(todayOv),
@@ -915,6 +931,15 @@ export default {
           return json({ error: "Parents ലോഗിൻ മാത്രമേ ഈ ഭാഗം തുറക്കാൻ കഴിയൂ." }, 403);
         }
 
+        {
+          const preg = await env.DB.prepare("SELECT parent_phone, parent_pin FROM students WHERE id = ?")
+            .bind(auth.studentId)
+            .first();
+          if (!preg || (!preg.parent_phone && !preg.parent_pin)) {
+            return json({ error: "Parent രജിസ്ട്രേഷൻ നീക്കം ചെയ്തിട്ടുണ്ട്. വീണ്ടും രജിസ്റ്റർ ചെയ്യുക." }, 401);
+          }
+        }
+
         if ((path === "/api/parent/overview" || path === "/api/parent/profile") && method === "GET") {
           const student = await env.DB.prepare(
             "SELECT id, name, phone, parent_phone, joined_ist_date FROM students WHERE id = ?"
@@ -1126,6 +1151,41 @@ export default {
 
           const statsMap = await computeStatsForStudents(env.DB, [st]);
           return json({ ok: true, target_stats: statsMap.get(st.id) });
+        }
+
+        // Admin: delete ONLY the Parent registration (student, posts and marks stay intact)
+        const delParentMatch = path.match(/^\/api\/admin\/students\/(\d+)\/parent$/);
+        if (delParentMatch && method === "DELETE") {
+          const studentId = Number(delParentMatch[1]);
+          const st = await env.DB.prepare("SELECT id, name FROM students WHERE id = ?").bind(studentId).first();
+          if (!st) return json({ error: "കുട്ടിയെ കണ്ടെത്തിയില്ല." }, 404);
+          await env.DB.batch([
+            env.DB.prepare(
+              "UPDATE students SET parent_phone = '', parent_pin = '', updated_at = datetime('now') WHERE id = ?"
+            ).bind(studentId),
+            env.DB.prepare("DELETE FROM parent_views WHERE student_id = ?").bind(studentId),
+            env.DB.prepare("DELETE FROM parent_messages WHERE student_id = ?").bind(studentId),
+          ]);
+          return json({ ok: true, deleted: "parent", student_id: studentId });
+        }
+
+        // Admin: permanently delete a student and ALL related data
+        const delStudentMatch = path.match(/^\/api\/admin\/students\/(\d+)$/);
+        if (delStudentMatch && method === "DELETE") {
+          const studentId = Number(delStudentMatch[1]);
+          const st = await env.DB.prepare("SELECT id, name FROM students WHERE id = ?").bind(studentId).first();
+          if (!st) return json({ error: "കുട്ടിയെ കണ്ടെത്തിയില്ല." }, 404);
+          await env.DB.batch([
+            env.DB.prepare(
+              "DELETE FROM post_images WHERE post_id IN (SELECT id FROM posts WHERE student_id = ?)"
+            ).bind(studentId),
+            env.DB.prepare("DELETE FROM posts WHERE student_id = ?").bind(studentId),
+            env.DB.prepare("DELETE FROM daily_overrides WHERE student_id = ?").bind(studentId),
+            env.DB.prepare("DELETE FROM parent_views WHERE student_id = ?").bind(studentId),
+            env.DB.prepare("DELETE FROM parent_messages WHERE student_id = ?").bind(studentId),
+            env.DB.prepare("DELETE FROM students WHERE id = ?").bind(studentId),
+          ]);
+          return json({ ok: true, deleted: "student", student_id: studentId });
         }
 
         const pinMatch = path.match(/^\/api\/admin\/students\/(\d+)\/pin$/);
