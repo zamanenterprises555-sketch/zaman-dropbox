@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zaman-dropbox",
+  "account_id": "4d61d9993e55298c28acd38e38deb70c",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-29",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "zaman-dropbox-db",
+      "database_id": "07f51e28-374f-450e-8466-e4afcc134d61"
+    }
+  ]
+}

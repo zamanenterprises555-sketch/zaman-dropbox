@@ -1,0 +1,17 @@
+{
+  "name": "Zaman Dropbox",
+  "short_name": "Zaman Dropbox",
+  "description": "കുട്ടികളുടെ പഠന നോട്ട്‌സ്, ചിത്രങ്ങൾ, വീഡിയോകൾ & Parents പോർട്ടൽ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
