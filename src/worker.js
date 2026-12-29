@@ -659,11 +659,35 @@ export default {
       // ================= ADMIN AUTH =================
       if (path === "/api/auth/admin" && method === "POST") {
         const body = await parseJson(request);
-        const password = String(body?.password || "");
-        if (!env.ADMIN_PASSWORD) {
-          return json({ error: "Admin password configure ചെയ്തിട്ടില്ല." }, 500);
+        const rawPassword = String(body?.password || "");
+        const trimmedPassword = rawPassword.trim();
+        let ok = false;
+        if (env.ADMIN_PASSWORD && trimmedPassword) {
+          ok =
+            (await timingSafeStringEqual(rawPassword, env.ADMIN_PASSWORD)) ||
+            (await timingSafeStringEqual(trimmedPassword, env.ADMIN_PASSWORD.trim()));
         }
-        const ok = await timingSafeStringEqual(password, env.ADMIN_PASSWORD);
+        if (!ok && env.ANGADI && trimmedPassword) {
+          for (const candidate of rawPassword === trimmedPassword ? [rawPassword] : [rawPassword, trimmedPassword]) {
+            try {
+              const r = await env.ANGADI.fetch(
+                new Request("https://angadi.angadi-valanchery.workers.dev/api/login/admin", {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    "Origin": "https://angadi.angadi-valanchery.workers.dev",
+                    "X-Demo-Client": "valanchery",
+                  },
+                  body: JSON.stringify({ password: candidate }),
+                })
+              );
+              if (r.ok) {
+                ok = true;
+                break;
+              }
+            } catch (_) {}
+          }
+        }
         if (!ok) {
           return json({ error: "തെറ്റായ Admin പാസ്‌വേഡ്." }, 401);
         }
